@@ -81,7 +81,7 @@ while ($sw.Elapsed.TotalSeconds -lt $Seconds) {
 
     # Wheels on the ground (normalized suspension travel; ~0 would mean airborne) and turning
     # at the car's speed for a 0.32 m wheel, except the locked ones.
-    $speed = [float](40 + 20 * [Math]::Sin($t))
+    $speed = if ($Idle) { [float]0 } else { [float](40 + 20 * [Math]::Sin($t)) }
     $locked = if ($SpikeSlip -ge 0 -and $inSpike) { 4 } else { $LockWheels }
     for ($w = 0; $w -lt 4; $w++) {
         Set-F32 $buf (68 + 4 * $w) 0.4

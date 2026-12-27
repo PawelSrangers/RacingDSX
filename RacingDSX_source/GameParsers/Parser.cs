@@ -2,6 +2,7 @@
 using RacingDSX.Properties;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -45,9 +46,14 @@ namespace RacingDSX.GameParsers
         protected float MaxCPI = 255;
 
         protected float LastEngineRPM = 0;
-        // FH does not always correctly set IsRaceOn, so we must also check if the RPM info is the same for a certain ammount of time
-        protected uint LastRPMAccumulator = 0;
-        protected uint RPMAccumulatorTriggerRaceOff = 200;
+        protected float LastSpeed = 0;
+        // FH does not always correctly set IsRaceOn, so we must also check if the telemetry has been
+        // frozen for a certain amount of time. Real time, not a packet count: FH6 sends at frame rate.
+        protected const long FrozenTriggerRaceOffMs = 1500;
+        protected const float FrozenMaxSpeed = 1.0f;  // m/s; below this the car counts as standing
+        protected readonly Stopwatch raceClock = Stopwatch.StartNew();  // monotonic
+        protected long FrozenSinceMs = 0;
+        protected long LastPacketMs = long.MinValue / 2;  // no packet yet: the first one starts the timer
 
 
         protected Parser(RacingDSX.Config.Config settings) {
