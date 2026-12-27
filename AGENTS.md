@@ -153,6 +153,11 @@ locked-wheel combinations and fires 14 ms lock-ups; expect resistance while roll
 `-Slip`, `-LockWheels`, `-SpikeSlip`, `-Port`. It rolls its wheels at car speed (0.32 m radius)
 and keeps them on the ground; without that every wheel would look locked to the parser.
 
+**"No race" detection:** `tools/check_race_off.ps1 -ExePath <exe>` (REQ-TELEMETRY-006) checks
+that the brake trigger survives a locked-wheel stop at idle RPM and that frozen telemetry releases
+it after ~1.5 s at any packet rate. Writes its own config (no `RacingDSX_exe/` needed), runs six
+scenarios in parallel on ports 5320–5325 / 6980–6985, exit code 1 on failure.
+
 **Recording real data:** `tools/record_forza.cmd` (or `record_forza.ps1 -Name x`) captures raw
 telemetry to `recordings/<name>_<timestamp>.fzrec`. The user's RacingDSX must be closed for that
 (it owns 5300); the game can stay running. `decode_recording.ps1` → CSV with every field,
@@ -181,6 +186,9 @@ you changed.
   `executableNames` *and* one named `DSX`/`DualsenseX`. FH6's process is `ForzaHorizon6`. If the
   user reports "nothing happens at all", check this before looking at the telemetry path.
   `DisableAppCheck: true` bypasses it.
+- **Idle RPM is not "race over".** With locked wheels the engine sits at exactly idle RPM with
+  no power while the car is still braking. `IsRaceOn()` also needs the car standing or its speed
+  unchanged, for 1.5 s of real time, never a packet count (ADR-0016).
 - **Verbose messages are hidden by default.** `Report` keeps entries where
   `x.verboseLevel <= settings.VerboseLevel`, and `VerboseLevel.Off = 0`, so `Limited` messages
   never render until the user raises the level. Diagnostics that must always show should be sent

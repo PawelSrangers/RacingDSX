@@ -95,7 +95,7 @@ namespace RacingDSX
         // How long we wait on a telemetry packet before deciding the game stopped sending.
         // FH6 cuts the stream entirely in menus, pauses, replays and after a race, where
         // FH4/FH5 kept streaming with IsRaceOn = 0.
-        private const int TelemetryIdleTimeoutMs = 500;
+        internal const int TelemetryIdleTimeoutMs = 500;
         // Resend an unchanged payload at least this often so DSX can't drift out of sync.
         private const int KeepAliveMs = 1000;
 
@@ -133,7 +133,7 @@ namespace RacingDSX
 
         void SendData()
         {
-            // IsRaceOn() carries the RPM accumulator, so it has to run on every telemetry
+            // IsRaceOn() tracks how long telemetry has been frozen, so it has to run on every telemetry
             // frame even when we are not going to talk to DSX this tick.
             bool bRaceOn = parser.IsRaceOn();
             bool bSendDue = IsSendDue();

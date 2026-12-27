@@ -42,21 +42,27 @@ namespace RacingDSX.GameParsers
             bool bInRace = data.IsRaceOn;
             float currentRPM = data.CurrentEngineRpm;
 
-            if (currentRPM == LastEngineRPM
-            && data.Power <= 0)
+            long nowMs = raceClock.ElapsedMilliseconds;
+
+            // Unchanged RPM alone is not enough: with locked wheels the engine sits at idle RPM
+            // while the car is still braking, so a moving car must also report the same speed.
+            bool bFrozen = currentRPM == LastEngineRPM
+                && data.Power <= 0
+                && (data.Speed < FrozenMaxSpeed || data.Speed == LastSpeed);
+
+            // A pause in the stream says nothing about what happened during it, so start over.
+            if (!bFrozen || nowMs - LastPacketMs > TelemetryIdleTimeoutMs)
             {
-                LastRPMAccumulator++;
-                if (LastRPMAccumulator > RPMAccumulatorTriggerRaceOff)
-                {
-                    bInRace = false;
-                }
+                FrozenSinceMs = nowMs;
             }
-            else
+            else if (nowMs - FrozenSinceMs >= FrozenTriggerRaceOffMs)
             {
-                LastRPMAccumulator = 0;
+                bInRace = false;
             }
 
+            LastPacketMs = nowMs;
             LastEngineRPM = currentRPM;
+            LastSpeed = data.Speed;
             return bInRace;
         }
 
