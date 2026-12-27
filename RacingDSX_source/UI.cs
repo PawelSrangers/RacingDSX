@@ -30,9 +30,6 @@ namespace RacingDSX
         Thread appCheckThread;
         Thread RacingDSXThread;
 
-        CancellationTokenSource appCheckThreadCancellationToken;
-        CancellationToken appCheckThreadToken;
-
         CancellationTokenSource forzaThreadCancellationToken;
         CancellationToken forzaThreadToken;
 
@@ -112,12 +109,6 @@ namespace RacingDSX
             forzaThreadToken = forzaThreadCancellationToken.Token;
 
             forzaThreadToken.Register(() => RacingDSXWorker.Stop());
-            var progressHandler = new Progress<AppCheckReportStruct>(AppCheckReporter);
-            appCheckWorker = new AppCheckThread(ref currentSettings, progressHandler);
-            appCheckThreadCancellationToken = new CancellationTokenSource();
-            appCheckThreadToken = appCheckThreadCancellationToken.Token;
-
-            appCheckThreadToken.Register(() => appCheckWorker.Stop());
             if (!currentSettings.DisableAppCheck)
             {
                 startAppCheckThread();
@@ -133,9 +124,18 @@ namespace RacingDSX
 
         protected void startAppCheckThread()
         {
+            // Reports are queued to the UI thread and can arrive after their check was stopped,
+            // so only those of the current check are let through.
+            AppCheckThread check = null;
+            var progressHandler = new Progress<AppCheckReportStruct>(value =>
+            {
+                if (check == appCheckWorker)
+                    AppCheckReporter(value);
+            });
+            check = new AppCheckThread(ref currentSettings, progressHandler);
+            appCheckWorker = check;
 
-
-            appCheckThread = new Thread(new ThreadStart(appCheckWorker.Run));
+            appCheckThread = new Thread(new ThreadStart(check.Run));
             appCheckThread.IsBackground = true;
 
             appCheckThread.Start();
@@ -213,13 +213,6 @@ namespace RacingDSX
 
         }
 
-        protected void RestartAppCheckThread()
-        {
-            StopAppCheckThread();
-            System.Threading.Thread.Sleep(1100);
-            startAppCheckThread();
-        }
-
         protected void StartRacingDSXThread()
         {
             if ((RacingDSXThread != null && RacingDSXThread.IsAlive)
@@ -283,20 +276,10 @@ namespace RacingDSX
         }
         protected void StopAppCheckThread()
         {
-            try
-            {
-                if (appCheckThread != null
-                    && appCheckThreadCancellationToken != null)
-                {
-                    appCheckThreadCancellationToken.Cancel();
-                }
-            }
-            catch (Exception)
-            {
-
-                throw;
-            }
-
+            // Stop() wakes the thread, so the wait is short.
+            appCheckWorker?.Stop();
+            appCheckThread?.Join(1500);
+            appCheckWorker = null;
             appCheckThread = null;
         }
 
@@ -345,8 +328,7 @@ namespace RacingDSX
         private void UI_FormClosing(object sender, System.Windows.Forms.FormClosingEventArgs e)
         {
             bClosing = true;
-            appCheckThreadCancellationToken?.Cancel();
-            appCheckThreadCancellationToken?.Dispose();
+            StopAppCheckThread();
 
             // Wait for the worker: it releases the triggers on its way out, and as a background
             // thread it would otherwise die with the process before doing so.
@@ -1104,7 +1086,7 @@ namespace RacingDSX
 
                 RacingDSXWorker.SetSettings(CurrentSettings);
                 ConfigHandler.SaveConfig();
-                appCheckWorker.updateExecutables();
+                appCheckWorker?.updateExecutables();
                 //RestartAppCheckThread();
 
             }
@@ -1182,12 +1164,14 @@ namespace RacingDSX
 
         private void toolStripAppCheckOnItem_Click(object sender, EventArgs e)
         {
+            if (!currentSettings.DisableAppCheck)
+                return;
             currentSettings.DisableAppCheck = false;
             toolStripAppCheckOnItem.Checked = true;
             toolStripAppCheckOffItem.Checked = false;
             toolStripAppCheckButton.Text = "App Check Enabled";
             ConfigHandler.SaveConfig();
-            RestartAppCheckThread();
+            startAppCheckThread();
         }
 
 
@@ -1197,6 +1181,8 @@ namespace RacingDSX
 
         private void toolStripAppCheckOffItem_Click(object sender, EventArgs e)
         {
+            if (currentSettings.DisableAppCheck)
+                return;
             disableAppCheck();
 
         }
@@ -1370,7 +1356,7 @@ namespace RacingDSX
                 //profile.IsEnabled = false;
                 ConfigHandler.SaveConfig();
                 loadProfilesIntoList();
-                appCheckWorker.updateExecutables();
+                appCheckWorker?.updateExecutables();
             }
 
         }

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 
 namespace RacingDSX
 {
@@ -47,7 +48,8 @@ namespace RacingDSX
 
         readonly IProgress<AppCheckReportStruct> progressReporter;
 
-		protected bool bRunning = false;
+		// One instance per run: once stopped it stays stopped (REQ-APP-003).
+		readonly ManualResetEventSlim stopRequested = new ManualResetEventSlim();
 
 		public AppCheckThread(ref RacingDSX.Config.Config currentSettings, IProgress<AppCheckReportStruct> progressReporter)
 		{
@@ -55,8 +57,6 @@ namespace RacingDSX
 			settings = currentSettings;
 			
             this.progressReporter = progressReporter;
-
-			bRunning = false;
 		}
 
 		public void updateExecutables()
@@ -95,7 +95,6 @@ namespace RacingDSX
 					}
                 });
             }
-            bRunning = true;
 			try
 			{
 				if (progressReporter != null)
@@ -109,11 +108,9 @@ namespace RacingDSX
 				AppCheckReportStruct dsxReport = new AppCheckReportStruct(AppCheckReportStruct.AppType.DSX);
 				AppCheckReportStruct forzaReport = new AppCheckReportStruct(AppCheckReportStruct.AppType.GAME);
 
-				while (bRunning/*forzaProcesses == 0 || DSX.Length + DSX_2.Length == 0*/)
+				while (!stopRequested.Wait(1000)/*forzaProcesses == 0 || DSX.Length + DSX_2.Length == 0*/)
 				{
-					System.Threading.Thread.Sleep(1000);
 					lock (this) { 
-						if (!bRunning) { break; }
 						forzaReport.value = false;
 						forzaReport.message = "";
 						foreach (var processName in processProfilePairs.Keys.AsEnumerable())
@@ -141,7 +138,7 @@ namespace RacingDSX
 
 						//forzaReport.value = true;
 						//TODO: CHANGE
-						if (!bRunning) { break; }
+						if (stopRequested.IsSet) { break; }
 						if (progressReporter != null)
 						{
 							progressReporter.Report(dsxReport);
@@ -161,7 +158,7 @@ namespace RacingDSX
 
 		public void Stop()
 		{
-			bRunning = false;
+			stopRequested.Set();
 		}
 	}
 }
