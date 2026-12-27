@@ -1,6 +1,6 @@
 # 0018. Пробуксовка на газе определяется по скорости вращения колёс
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 
 ## Relations
