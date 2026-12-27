@@ -37,10 +37,14 @@ namespace RacingDSX
         CancellationToken forzaThreadToken;
 
         String clickedProfileName = null;
+        // Set once the window is closing: a queued app check report must not start a new worker.
+        bool bClosing = false;
 
         public UI()
         {
             InitializeComponent();
+            // The designer never wired this up, so closing the window skipped the handler.
+            FormClosing += UI_FormClosing;
 
             // Brake lock is detected from wheel speed since ADR-0009, so the brake grip loss
             // threshold no longer does anything. Keep the value in the config, but don't offer a
@@ -160,7 +164,7 @@ namespace RacingDSX
                 }
             }
 
-            if (RacingDSXThread == null)
+            if (RacingDSXThread == null || !RacingDSXThread.IsAlive)
             {
                 if (bForzaConnected && bDsxConnected)
                 {
@@ -218,8 +222,9 @@ namespace RacingDSX
 
         protected void StartRacingDSXThread()
         {
-            if (RacingDSXThread != null
-                || RacingDSXWorker == null)
+            if ((RacingDSXThread != null && RacingDSXThread.IsAlive)
+                || RacingDSXWorker == null
+                || bClosing)
                 return;
             if (currentSettings.ActiveProfile == null)
                 return;
@@ -231,7 +236,8 @@ namespace RacingDSX
             forzaThreadToken = forzaThreadCancellationToken.Token;
             forzaThreadToken.Register(() => RacingDSXWorker.Stop());
 
-            RacingDSXThread = new Thread(new ThreadStart(RacingDSXWorker.Run));
+            CancellationToken stopToken = forzaThreadToken;
+            RacingDSXThread = new Thread(() => RacingDSXWorker.Run(stopToken));
             RacingDSXThread.IsBackground = true;
 
             RacingDSXThread.Start();
@@ -245,9 +251,13 @@ namespace RacingDSX
                     && forzaThreadCancellationToken != null)
                 {
                     forzaThreadCancellationToken.Cancel();
-                    // The worker can be mid-Receive; give it the chance to close its sockets
+                    // Give the worker the chance to release the triggers and close its sockets
                     // before a new one tries to bind the same telemetry port.
-                    RacingDSXThread.Join(1500);
+                    // Keep a thread that is still running, so no second worker starts beside it.
+                    if (!RacingDSXThread.Join(1500))
+                    {
+                        return;
+                    }
                 }
             }
             catch (Exception)
@@ -334,11 +344,14 @@ namespace RacingDSX
 
         private void UI_FormClosing(object sender, System.Windows.Forms.FormClosingEventArgs e)
         {
-            appCheckThreadCancellationToken.Cancel();
-            appCheckThreadCancellationToken.Dispose();
+            bClosing = true;
+            appCheckThreadCancellationToken?.Cancel();
+            appCheckThreadCancellationToken?.Dispose();
 
-            forzaThreadCancellationToken.Cancel();
-            forzaThreadCancellationToken.Dispose();
+            // Wait for the worker: it releases the triggers on its way out, and as a background
+            // thread it would otherwise die with the process before doing so.
+            StopRacingDSXThread();
+            forzaThreadCancellationToken?.Dispose();
         }
 
 

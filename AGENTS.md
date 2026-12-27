@@ -76,6 +76,11 @@ Second FH6 difference: **the stream stops entirely** in menus, pause, replay and
 where FH4/FH5 kept streaming with `IsRaceOn = 0`. `client.Client.ReceiveTimeout` +
 `OnTelemetryIdle()` release the triggers when that happens.
 
+The worker also releases them whenever it stops, and errors don't end it (ADR-0017): a packet
+that fails to parse is dropped alone, and a telemetry port that is busy or failing is reopened
+every 2 s. The sockets belong to the worker thread; `Stop()` (UI thread) only closes the receive
+socket to interrupt `Receive`, so never send or close the sender from there.
+
 ## Packet formats
 
 `AdjustToBufferType` dispatches purely on datagram length:
@@ -152,6 +157,11 @@ locked-wheel combinations and fires 14 ms lock-ups; expect resistance while roll
 16→20 Hz for 1→4 locked wheels, and every lock-up delivered. `fake_forza.ps1` takes `-Brake`,
 `-Slip`, `-LockWheels`, `-SpikeSlip`, `-Port`. It rolls its wheels at car speed (0.32 m radius)
 and keeps them on the ground; without that every wheel would look locked to the parser.
+
+**Stop and error handling:** `tools/check_worker_resilience.ps1 -ExePath <exe>` (REQ-OUTPUT-007,
+REQ-TELEMETRY-005/007, REQ-APP-004) closes the window and checks the release is the last
+datagram, sent once, and that bad packets or a busy telemetry port don't kill the worker. Own
+config, six scenarios in parallel on ports 5330–5335 / 6990–6995, exit code 1 on failure.
 
 **"No race" detection:** `tools/check_race_off.ps1 -ExePath <exe>` (REQ-TELEMETRY-006) checks
 that the brake trigger survives a locked-wheel stop at idle RPM and that frozen telemetry releases
