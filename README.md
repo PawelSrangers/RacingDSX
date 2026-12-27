@@ -52,6 +52,8 @@ reach the game through DSX's virtual controller, not through RacingDSX.
   surface and at any throttle. Before, rear wheelspin below about 80% throttle was ignored. Replaying
   a real FH6 recording (rear-wheel drive, gravel, half throttle), the trigger vibrated for 3% of the
   wheelspin before and 100% now.
+- **The wheel size is learned within seconds and separately for each car,** so wheelspin and brake
+  locks are judged correctly soon after the start and after changing cars.
 - **Front slides (understeer) feel as before:** the trigger gets stiff, and vibrates in a strong slide.
 
 **Reliability**
@@ -88,7 +90,7 @@ reach the game through DSX's virtual controller, not through RacingDSX.
 
 Download the zip from [Releases](https://github.com/PawelSrangers/RacingDSX/releases/latest) and
 extract it to a folder of its own (or build it yourself, see [Building](#building)). The window
-title shows the version, e.g. `RacingDSX version: 0.9.0`.
+title shows the version, e.g. `RacingDSX version: 0.9.1`.
 RacingDSX keeps its settings in `RacingDSX.json` in the folder it is started from. When upgrading,
 replace only `RacingDSX.exe` and `RacingDSX.dll.config` and keep your `RacingDSX.json`.
 
@@ -165,10 +167,8 @@ With ABS on in the game the wheels rarely lock, so expect little vibration.
 
 - The indicators only show that the game and DSX are running. They stay green while RacingDSX
   waits for a busy telemetry port; the Output tab shows the reason.
-- Right after RacingDSX starts it doesn't know the car's wheel size yet and can miss light wheelspin on
-  cars with large wheels. Coasting for about a second above 30 km/h, off the throttle and brake, fixes it.
-- Turning *Disable App Check* off and on more than once per session may not take effect;
-  restart RacingDSX.
+- In the first second or two after RacingDSX starts or you change cars, it doesn't know the wheel size
+  yet and can miss light wheelspin on cars with large wheels.
 
 ## Building
 
