@@ -175,6 +175,11 @@ that the brake trigger survives a locked-wheel stop at idle RPM and that frozen 
 it after ~1.5 s at any packet rate. Writes its own config (no `RacingDSX_exe/` needed), runs six
 scenarios in parallel on ports 5320–5325 / 6980–6985, exit code 1 on failure.
 
+**App check Off/On:** `tools/check_app_check_toggle.ps1 -ExePath <exe>` (REQ-APP-003/005) clicks the
+real menu of its own sandboxed window (UI Automation, no mouse or keyboard): Off/On repeatedly,
+quick clicks, and "Set Active", and checks on the DSX port whether the worker runs. Its profiles list
+an invented process name. Ports 5360/5361 / 7020, under a minute, exit code 1 on failure.
+
 **Recording real data:** `tools/record_forza.cmd` (or `record_forza.ps1 -Name x`) captures raw
 telemetry to `recordings/<name>_<timestamp>.fzrec`. The user's RacingDSX must be closed for that
 (it owns 5300); the game can stay running. `decode_recording.ps1` → CSV with every field,
