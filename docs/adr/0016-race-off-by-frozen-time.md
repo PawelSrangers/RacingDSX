@@ -1,6 +1,6 @@
 # 0016. «Гонка окончена» определяется по времени застывшей телеметрии
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-27
 
 ## Relations
