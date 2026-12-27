@@ -143,6 +143,13 @@ vibration / resistance / zero. On the current build vibration tracks lock% withi
 stock gives `ZERO 100%` on gravel. Add `-ExePath ...` to A/B. Shares are time-weighted on purpose:
 dedupe means steady states are not resent, so counting packets under-weights them.
 
+**Throttle wheelspin:** `tools/check_throttle_replay.ps1 -ExePath <exe>` (ADR-0018) replays the
+four `bmw_*` / `bwm_*` recordings at once and checks that the throttle trigger vibrates during
+>= 95% of real spin, that half-throttle asphalt does not vibrate otherwise, and that a front slide
+stays stiff or vibrating. Own config, ports 5340–5343 / 7000–7003, about 90 s, exit code 1 on
+failure. It first sends 1 s of cruise so the exe has learned the wheel radius; `-ColdStart` skips
+that, and the gravel recordings then fail (80% / 91%), see ADR-0018.
+
 **Rate and idle regression:**
 
 ```bash
@@ -218,7 +225,12 @@ you changed.
   settings (ADR-0009/0010): `Min/MaxVibration` = frequency at one / four wheels locked;
   `VibrationModeStart` = minimum brake input (0–255) for lock vibration; `MinStiffness` is used
   at *full* brake and `MaxStiffness` at *light* brake (the UI labels say so); `GripLossValue` is
-  unused and its control is disabled. The throttle side still uses the old slip logic.
+  unused and its control is disabled.
+- **Throttle vibrates on wheelspin from wheel speed, and on tyre slip.** `GetWheelSpin` takes the
+  fastest grounded wheel: from 20% above car speed, until below 15%, at any throttle above
+  `VibrationModeStart` (ADR-0018). The old slip logic stays on top (front slide; rear only above
+  throttle 200) and the higher frequency wins. Until the wheel radius has been learned by
+  cruising, spin is under-read.
 - **UI handlers come in pairs and must touch only their own pair.** Each setting has a slider
   and a number box whose handlers update each other. Upstream's brake stiffness box read the
   *vibration* box, and because `SwitchDisplayedProfile` sets every box on start, it silently

@@ -32,6 +32,15 @@ namespace RacingDSX.GameParsers
         protected int lastBrakeStiffness = 0;
         protected bool bBrakeLockedLastFrame = false;
 
+        // Wheelspin detection, see ADR-0018. A wheel's excess is how much faster than the car its
+        // surface moves, as a share of the car's speed: about 0 while rolling, on any surface.
+        protected const float SpinOnset = 0.2f;      // excess that starts wheelspin
+        protected const float SpinEnd = 0.15f;       // wheelspin lasts until the excess drops below this
+        protected const float SpinFull = 1.0f;       // excess at MaxVibration
+        protected const float SpinMinSpeed = 3.0f;   // m/s; floor for the divisor, so a standing start counts
+        protected bool bWheelsSpinning = false;
+        protected int lastSpinFreq = 0;
+
         // Brake lock detection, see ADR-0009. A wheel's rolling ratio is its ground speed over the
         // car's speed: about 1 while rolling, about 0 when locked, on any surface.
         protected const float LockRatioFull = 0.1f;   // at or below: wheel fully locked
@@ -207,27 +216,54 @@ namespace RacingDSX.GameParsers
             && (data.FrontWheelsCombinedTireSlip > throttleSettings.GripLossValue
             || (data.RearWheelsCombinedTireSlip > throttleSettings.GripLossValue && data.Accelerator > 200));
 
+            // Real wheelspin, from wheel speed against car speed. Slip alone misses it: it is relative
+            // to the surface's grip, and rear slip only counts near full throttle.
+            float spin = GetWheelSpin();
+            bool bWasSpinning = bWheelsSpinning;
+            bWheelsSpinning = data.Accelerator > throttleSettings.VibrationModeStart
+                && spin >= (bWasSpinning ? SpinEnd : SpinOnset);
+
             if (throttleSettings.TriggerMode == Config.TriggerMode.Off)
             {
                 RightTrigger.Parameters = new object[] { controllerIndex, Trigger.Right, TriggerMode.Normal, 0, 0 };
             }
-            // If losing grip, start to "vibrate"
-            else if (bLosingAccelGrip && throttleSettings.TriggerMode == Config.TriggerMode.Vibration)
+            // If losing grip or spinning the wheels, start to "vibrate"
+            else if ((bLosingAccelGrip || bWheelsSpinning) && throttleSettings.TriggerMode == Config.TriggerMode.Vibration)
             {
-                freq = (int)Math.Floor(Map(data.FourWheelCombinedTireSlip, throttleSettings.GripLossValue, 5, 0, throttleSettings.MaxVibration));
                 resistance = (int)Math.Floor(Map(avgAccel, 0, throttleSettings.AccelerationLimit, throttleSettings.MinStiffness, throttleSettings.MaxStiffness));
                 filteredResistance = (int)EWMA(resistance, lastThrottleResistance, throttleSettings.ResistanceSmoothing);
-                filteredFreq = (int)EWMA(freq, lastThrottleFreq, throttleSettings.VibrationSmoothing);
-
                 lastThrottleResistance = filteredResistance;
-                lastThrottleFreq = filteredFreq;
 
-                if (filteredFreq <= throttleSettings.MinVibration
-                    || data.Accelerator <= throttleSettings.VibrationModeStart)
+                if (bLosingAccelGrip)
+                {
+                    freq = (int)Math.Floor(Map(data.FourWheelCombinedTireSlip, throttleSettings.GripLossValue, 5, 0, throttleSettings.MaxVibration));
+                    filteredFreq = (int)EWMA(freq, lastThrottleFreq, throttleSettings.VibrationSmoothing);
+                    lastThrottleFreq = filteredFreq;
+
+                    // Slight slip is too weak to vibrate
+                    if (filteredFreq <= throttleSettings.MinVibration)
+                    {
+                        filteredFreq = 0;
+                    }
+                }
+
+                // Spin always vibrates: MinVibration is its lowest frequency, not a cut-off.
+                if (bWheelsSpinning)
+                {
+                    int spinFreq = (int)Math.Floor(Map(spin, SpinOnset, SpinFull, throttleSettings.MinVibration, throttleSettings.MaxVibration));
+                    // Start each spin at its own frequency instead of ramping up from the previous one.
+                    if (!bWasSpinning)
+                    {
+                        lastSpinFreq = spinFreq;
+                    }
+                    lastSpinFreq = (int)EWMA(spinFreq, lastSpinFreq, throttleSettings.VibrationSmoothing);
+                    filteredFreq = Math.Max(filteredFreq, lastSpinFreq);
+                }
+
+                if (filteredFreq == 0 && !bWheelsSpinning)
                 {
                     RightTrigger.Parameters = new object[] { controllerIndex, Trigger.Right, TriggerMode.Resistance, 0, filteredResistance * throttleSettings.EffectIntensity };
 
-                    filteredFreq = 0;
                     filteredResistance = 0;
                 }
                 else
@@ -292,6 +328,33 @@ namespace RacingDSX.GameParsers
             }
 
             return total / 4;
+        }
+
+        // How fast the fastest wheel spins: the largest excess of any grounded wheel over the car's
+        // speed, so one spinning wheel on any drivetrain counts. 0 = nothing faster than the car.
+        protected float GetWheelSpin()
+        {
+            float spin = 0;
+            if (!data.HasWheelSpeeds)
+            {
+                return spin;
+            }
+
+            for (int wheel = 0; wheel < 4; wheel++)
+            {
+                if (data.WheelInAir[wheel])
+                {
+                    continue;
+                }
+
+                float excess = (data.WheelGroundSpeed[wheel] - data.Speed) / Math.Max(data.Speed, SpinMinSpeed);
+                if (excess > spin)  // false for NaN
+                {
+                    spin = excess;
+                }
+            }
+
+            return spin;
         }
 
         public float Map(float x, float in_min, float in_max, float out_min, float out_max)
