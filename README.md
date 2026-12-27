@@ -3,7 +3,12 @@
 DualSense adaptive triggers and light bar for Forza, driven by the game's telemetry through
 [DSX](https://store.steampowered.com/app/1812620/DSX/). This is a patched fork of
 [cosmii02/RacingDSX](https://github.com/cosmii02/RacingDSX) 0.6.7, fixed for **Forza Horizon 6**.
-FH4, FH5, FM7, FM8 / Motorsport (2023) and DiRT Rally 1/2 keep working as before.
+
+> [!NOTE]
+> Recent updates have all been aimed at **Forza Horizon 6**, and only FH6 is tested in the game.
+> The other supported games (FH4, FH5, FM7, FM8 / Motorsport (2023), DiRT Rally 1/2) may not work
+> properly. Found a bug? Please [open an issue](https://github.com/PawelSrangers/RacingDSX/issues)
+> and name the game and the RacingDSX version.
 
 ```
 Forza  --UDP 5300 (telemetry)-->  RacingDSX  --UDP 6969-->  DSX  -->  DualSense
@@ -40,6 +45,13 @@ reach the game through DSX's virtual controller, not through RacingDSX.
   constant idle RPM used to count as "race over", releasing both triggers before the car stopped,
   sooner at higher FPS. The car must now also stand still or report an unchanged speed for 1.5 s.
 
+**Reliability**
+
+- **Closing RacingDSX releases the triggers.** So does any other stop, such as quitting the game.
+  They used to keep their last resistance.
+- **Errors no longer stop RacingDSX for good.** A telemetry packet it can't read is skipped, and if
+  the telemetry port is busy it tries again every 2 seconds. The Output tab shows what went wrong.
+
 **Other fixes**
 
 - **Right trigger:** wheelspin only counts while you are on the throttle. Front-wheel slip under
@@ -67,7 +79,7 @@ reach the game through DSX's virtual controller, not through RacingDSX.
 
 Download the zip from [Releases](https://github.com/PawelSrangers/RacingDSX/releases/latest) and
 extract it to a folder of its own (or build it yourself, see [Building](#building)). The window
-title shows the version, e.g. `RacingDSX version: 0.7.1`.
+title shows the version, e.g. `RacingDSX version: 0.8.0`.
 RacingDSX keeps its settings in `RacingDSX.json` in the folder it is started from. When upgrading,
 replace only `RacingDSX.exe` and `RacingDSX.dll.config` and keep your `RacingDSX.json`.
 
@@ -142,10 +154,8 @@ With ABS on in the game the wheels rarely lock, so expect little vibration.
 
 ## Known issues
 
-- Closing RacingDSX does not release the triggers. Stop driving first, or they keep their last
-  resistance until DSX resets them.
-- If RacingDSX hits an unexpected error, it stops sending to DSX until restarted. The indicators
-  can stay green when this happens.
+- The indicators only show that the game and DSX are running. They stay green while RacingDSX
+  waits for a busy telemetry port; the Output tab shows the reason.
 - Turning *Disable App Check* off and on more than once per session may not take effect;
   restart RacingDSX.
 
