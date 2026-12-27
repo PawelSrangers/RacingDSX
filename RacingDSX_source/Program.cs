@@ -9,7 +9,7 @@ namespace RacingDSX
 {
     public class Program
     {
-        public const String VERSION = "0.7.0";
+        public const String VERSION = "0.7.1";
 
         [STAThread]
         static void Main(string[] args)

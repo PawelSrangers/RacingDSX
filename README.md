@@ -36,6 +36,9 @@ reach the game through DSX's virtual controller, not through RacingDSX.
   wheels are locked; upstream showed zero resistance 100% of the time.
 - **The Brake Trigger tab's settings do what their labels say.** Upstream overwrote the brake
   stiffness with the vibration values on every start.
+- **Feedback lasts through long locked-wheel stops.** Locked wheels drop the engine to idle, and
+  constant idle RPM used to count as "race over", releasing both triggers before the car stopped,
+  sooner at higher FPS. The car must now also stand still or report an unchanged speed for 1.5 s.
 
 **Other fixes**
 
@@ -64,7 +67,7 @@ reach the game through DSX's virtual controller, not through RacingDSX.
 
 Download the zip from [Releases](https://github.com/PawelSrangers/RacingDSX/releases/latest) and
 extract it to a folder of its own (or build it yourself, see [Building](#building)). The window
-title shows the version, e.g. `RacingDSX version: 0.7.0`.
+title shows the version, e.g. `RacingDSX version: 0.7.1`.
 RacingDSX keeps its settings in `RacingDSX.json` in the folder it is started from. When upgrading,
 replace only `RacingDSX.exe` and `RacingDSX.dll.config` and keep your `RacingDSX.json`.
 
