@@ -60,7 +60,7 @@ namespace RacingDSX
         public static float SuspensionTravelMetersFr(this byte[] bytes) { return GetSingle(bytes, 200); }
         public static float SuspensionTravelMetersRl(this byte[] bytes) { return GetSingle(bytes, 204); }
         public static float SuspensionTravelMetersRr(this byte[] bytes) { return GetSingle(bytes, 208); }
-        public static uint CarOrdinal(this byte[] bytes) { return GetUInt8(bytes, 212); }
+        public static int CarOrdinal(this byte[] bytes) { return (int)GetUInt32(bytes, 212); }
         public static uint CarClass(this byte[] bytes) { return GetUInt8(bytes, 216); }
         public static uint CarPerformanceIndex(this byte[] bytes) { return GetUInt32(bytes, 220); } // s32 100-999; one byte gave PI mod 256
         public static uint DriveTrain(this byte[] bytes) { return GetUInt8(bytes, 224); }

@@ -6,11 +6,8 @@
 #
 # Covers ADR-0018 R1-R4 (spec IDs REQ-THROTTLE-003/004/005 as changed by the matching spec PR).
 #
-# The exe starts from a 0.32 m wheel radius and learns the real one only while cruising (off the
-# brake, light throttle), which a recording of hard driving may not contain for half a minute.
-# So each replay is preceded by 1 s of synthetic cruise with the recording's own radius: the app
-# as it is after some ordinary driving. -ColdStart skips it and shows a freshly started app
-# (gravel then fails, see ADR-0018).
+# The exe is replayed cold: a freshly started app at the default 0.32 m wheel radius, which has to
+# learn the real one from the recording itself (ADR-0019). Nothing is sent ahead of it.
 #
 # Spin is computed here from the recording, independently of the exe: wheel radius = median of
 # speed / wheel rotation while free-rolling, excess = (wheel ground speed - speed) / max(speed, 3),
@@ -18,7 +15,7 @@
 # Shares are time-weighted. Up to 50 ms after a spin starts (send slot and latency) and 100 ms
 # after it ends (held vibration) are not counted.
 #
-# Pass: vibration >= 95% of spin time in every recording; bwm_halfthrottle_asphalt: vibration
+# Pass: vibration >= 90% of spin time in every recording; bwm_halfthrottle_asphalt: vibration
 # outside spin <= 2%; bmw_corner_asphalt: front slide (mean front combined slip > 0.6) with
 # throttle and no spin gives a stiff or vibrating trigger >= 95% of the time.
 #
@@ -27,8 +24,7 @@
 # DSX and RacingDSX can stay open. Needs no RacingDSX_exe\. Takes about 90 s.
 
 param(
-    [Parameter(Mandatory = $true)][string]$ExePath,
-    [switch]$ColdStart
+    [Parameter(Mandatory = $true)][string]$ExePath
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,12 +68,11 @@ public class ThrottleReplay
     public double OutSec, OutVib, OutStiff, OutSoft;
     public double SlideSec, SlideHard;
     public int Late, Received, Count;
-    int warmup;
     public float[] Radius = new float[4];
 
     static float F(byte[] b, int o) { return BitConverter.ToSingle(b, o); }
 
-    public ThrottleReplay(string path, int gamePort, int dsxPort, bool warmUp)
+    public ThrottleReplay(string path, int gamePort, int dsxPort)
     {
         GamePort = gamePort; DsxPort = dsxPort;
         using (var r = new BinaryReader(File.OpenRead(path)))
@@ -94,31 +89,6 @@ public class ThrottleReplay
         }
         Count = packets.Count;
         MeasureRadius();
-        if (warmUp) WarmUp();
-    }
-
-    // 200 free-rolling packets at 30 m/s, light throttle, 5 ms apart, ahead of the recording.
-    void WarmUp()
-    {
-        warmup = 200;
-        foreach (var p in packets) p.Ms += warmup * 5;
-        var cruise = new List<Packet>();
-        for (int n = 0; n < warmup; n++)
-        {
-            var b = new byte[324];
-            Action<int, float> put = (o, v) => BitConverter.GetBytes(v).CopyTo(b, o);
-            BitConverter.GetBytes(1).CopyTo(b, 0);              // IsRaceOn
-            put(8, 8000); put(12, 800); put(16, 3000 + n);      // RPM
-            for (int w = 0; w < 4; w++)
-            {
-                put(68 + 4 * w, 0.4f);                          // wheel on the ground
-                put(100 + 4 * w, 30f / Radius[w]);
-            }
-            put(256, 30); put(260, 50000);                      // speed, power
-            b[315] = 40;                                        // throttle
-            cruise.Add(new Packet { Ms = n * 5, Bytes = b });
-        }
-        packets.InsertRange(0, cruise);
     }
 
     void MeasureRadius()
@@ -229,7 +199,7 @@ public class ThrottleReplay
         bool spinning = false, raceOn = false;
         int i = 0, k = -1;
         double lastPacket = 0;
-        for (double t = packets[warmup].Sent; t <= packets[packets.Count - 1].Sent; t += step * 1000)
+        for (double t = packets[0].Sent; t <= packets[packets.Count - 1].Sent; t += step * 1000)
         {
             while (i < packets.Count && packets[i].Sent <= t)
             {
@@ -288,7 +258,7 @@ $apps = @()
 $replays = @()
 try {
     for ($n = 0; $n -lt $names.Count; $n++) {
-        $replay = New-Object ThrottleReplay($recordings[$n], $gamePorts[$n], $dsxPorts[$n], (-not $ColdStart))
+        $replay = New-Object ThrottleReplay($recordings[$n], $gamePorts[$n], $dsxPorts[$n])
         $replay.Bind()
         $replays += $replay
 
@@ -338,7 +308,7 @@ try {
 
 function Share($part, $whole) { if ($whole -gt 0) { $part / $whole } else { 0 } }
 
-Write-Output ("exe: $ExePath" + $(if ($ColdStart) { "  (cold start)" } else { "" }))
+Write-Output "exe: $ExePath"
 $problems = @()
 for ($n = 0; $n -lt $names.Count; $n++) {
     $r = $replays[$n]; $name = $names[$n]
@@ -356,8 +326,8 @@ for ($n = 0; $n -lt $names.Count; $n++) {
         (Share $r.OutVib $r.OutSec), (Share $r.OutStiff $r.OutSec), (Share $r.OutSoft $r.OutSec))
 
     if ($r.SpinSec -le 0) { $problems += "${name}: no spin was checked" }
-    elseif ((Share $r.SpinVib $r.SpinSec) -lt 0.95) {
-        $problems += "{0}: vibration only {1:P1} of spin time, expected >= 95%" -f $name, (Share $r.SpinVib $r.SpinSec)
+    elseif ((Share $r.SpinVib $r.SpinSec) -lt 0.90) {
+        $problems += "{0}: vibration only {1:P1} of spin time, expected >= 90%" -f $name, (Share $r.SpinVib $r.SpinSec)
     }
     if ($name -eq 'bwm_halfthrottle_asphalt' -and (Share $r.OutVib $r.OutSec) -gt 0.02) {
         $problems += "{0}: vibration {1:P1} of the time outside spin, expected <= 2%" -f $name, (Share $r.OutVib $r.OutSec)

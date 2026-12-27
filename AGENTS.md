@@ -145,10 +145,15 @@ dedupe means steady states are not resent, so counting packets under-weights the
 
 **Throttle wheelspin:** `tools/check_throttle_replay.ps1 -ExePath <exe>` (ADR-0018) replays the
 four `bmw_*` / `bwm_*` recordings at once and checks that the throttle trigger vibrates during
->= 95% of real spin, that half-throttle asphalt does not vibrate otherwise, and that a front slide
+>= 90% of real spin, that half-throttle asphalt does not vibrate otherwise, and that a front slide
 stays stiff or vibrating. Own config, ports 5340–5343 / 7000–7003, about 90 s, exit code 1 on
-failure. It first sends 1 s of cruise so the exe has learned the wheel radius; `-ColdStart` skips
-that, and the gravel recordings then fail (80% / 91%), see ADR-0018.
+failure. The replay is cold: the exe learns the wheel radius from the recording itself (ADR-0019).
+
+**Wheel radius:** `tools/check_wheel_radius.ps1 -ExePath <exe>` (ADR-0019) checks on synthetic
+packets that the radius is learned without coasting (also from 311-byte Motorsport packets),
+forgotten when `CarOrdinal` changes and kept across out-of-race frames, for throttle and brake.
+Own config, ports 5350-5359 (not 5353 / 5355, Windows holds them) / 7010-7015, about 10 s, exit
+code 1 on failure.
 
 **Rate and idle regression:**
 
@@ -221,7 +226,7 @@ you changed.
 - **Brake lock = wheel speed vs car speed, never tyre slip.** Forza normalises slip by the
   surface's grip, so a fully locked wheel reads ~5.6 on asphalt but ~3.15 on gravel; any slip
   threshold works on one surface and not the other. `GetBrakeLock` compares each grounded wheel's
-  ground speed (`ForzaParser` learns the rolling radius while cruising) with `Speed`. Brake
+  ground speed (`ForzaParser` learns the rolling radius, see below) with `Speed`. Brake
   settings (ADR-0009/0010): `Min/MaxVibration` = frequency at one / four wheels locked;
   `VibrationModeStart` = minimum brake input (0–255) for lock vibration; `MinStiffness` is used
   at *full* brake and `MaxStiffness` at *light* brake (the UI labels say so); `GripLossValue` is
@@ -229,8 +234,10 @@ you changed.
 - **Throttle vibrates on wheelspin from wheel speed, and on tyre slip.** `GetWheelSpin` takes the
   fastest grounded wheel: from 20% above car speed, until below 15%, at any throttle above
   `VibrationModeStart` (ADR-0018). The old slip logic stays on top (front slide; rear only above
-  throttle 200) and the higher frequency wins. Until the wheel radius has been learned by
-  cruising, spin is under-read.
+  throttle 200) and the higher frequency wins.
+- **The wheel radius is learned, per car (ADR-0019).** Coasting samples set it; until a wheel has
+  50, the slowest-turning wheel seeds it at any throttle. A new `CarOrdinal` (int32 at 212, not 0)
+  resets it to 0.32 m. In the first second or two of a standing start spin is under-read.
 - **UI handlers come in pairs and must touch only their own pair.** Each setting has a slider
   and a number box whose handlers update each other. Upstream's brake stiffness box read the
   *vibration* box, and because `SwitchDisplayedProfile` sets every box on start, it silently

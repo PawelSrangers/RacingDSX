@@ -29,9 +29,16 @@ namespace RacingDSX.GameParsers
         // Normalized suspension travel at or below this means the wheel is hanging in the air.
         private const float WheelInAirSuspension = 0.02f;
         // Rolling radius per wheel (FL, FR, RL, RR) in metres, to turn rad/s into ground speed.
-        // Learned while driving because wheel size varies by car and FH6 reports CarOrdinal as 0;
-        // 0.32 m is what the user's recordings measured, a sensible start for most cars.
-        private readonly float[] wheelRadius = { 0.32f, 0.32f, 0.32f, 0.32f };
+        // Learned while driving because wheel size varies by car, and forgotten when the car changes.
+        // 0.32 m is what the user's recordings measured, a sensible start for most cars. See ADR-0019.
+        private const float DefaultWheelRadius = 0.32f;
+        private const float MinWheelRadius = 0.15f;
+        private const float MaxWheelRadius = 0.8f;
+        // Coasting samples after which a wheel's radius is its own and no longer seeded.
+        private const int LearnedSamples = 50;
+        private readonly float[] wheelRadius = { DefaultWheelRadius, DefaultWheelRadius, DefaultWheelRadius, DefaultWheelRadius };
+        private readonly int[] wheelSamples = new int[4];
+        private int carOrdinal = 0;
 
         public ForzaParser(Config.Config settings) : base(settings)
         {
@@ -181,6 +188,14 @@ namespace RacingDSX.GameParsers
            data.FrontWheelsCombinedTireSlip = (Math.Abs(data.TireCombinedSlipFrontLeft) + Math.Abs(data.TireCombinedSlipFrontRight)) / 2;
            data.RearWheelsCombinedTireSlip = (Math.Abs(data.TireCombinedSlipRearLeft) + Math.Abs(data.TireCombinedSlipRearRight)) / 2;
 
+            // 0 is what out-of-race frames carry, not another car.
+            int ordinal = packet.CarOrdinal();
+            if (ordinal != 0 && ordinal != carOrdinal)
+            {
+                carOrdinal = ordinal;
+                ForgetCar();
+            }
+
             float[] rotation = { packet.WheelRotationSpeedFl(), packet.WheelRotationSpeedFr(), packet.WheelRotationSpeedRl(), packet.WheelRotationSpeedRr() };
             float[] slipRatio = { packet.TireSlipRatioFl(), packet.TireSlipRatioFr(), packet.TireSlipRatioRl(), packet.TireSlipRatioRr() };
             float[] suspension = { packet.NormSuspensionTravelFl(), packet.NormSuspensionTravelFr(), packet.NormSuspensionTravelRl(), packet.NormSuspensionTravelRr() };
@@ -188,6 +203,10 @@ namespace RacingDSX.GameParsers
             {
                 data.WheelInAir[wheel] = suspension[wheel] <= WheelInAirSuspension;
                 CalibrateWheelRadius(wheel, rotation[wheel], slipRatio[wheel]);
+            }
+            SeedWheelRadius(packet, rotation, slipRatio);
+            for (int wheel = 0; wheel < 4; wheel++)
+            {
                 data.WheelGroundSpeed[wheel] = Math.Abs(rotation[wheel]) * wheelRadius[wheel];
             }
             data.HasWheelSpeeds = true;
@@ -280,12 +299,66 @@ namespace RacingDSX.GameParsers
             }
 
             float measured = data.Speed / Math.Abs(rotation);
-            if (!float.IsFinite(measured) || measured < 0.15f || measured > 0.8f)
+            if (!float.IsFinite(measured) || measured < MinWheelRadius || measured > MaxWheelRadius)
             {
                 return;
             }
 
             wheelRadius[wheel] = wheelRadius[wheel] * 0.98f + measured * 0.02f;
+            if (wheelSamples[wheel] < LearnedSamples)
+            {
+                wheelSamples[wheel]++;
+            }
+        }
+
+        // Coasting can be half a minute away, so until then take the radius from the slowest-turning
+        // wheel, at any throttle: a spinning wheel measures too small a radius, and an undriven axle
+        // rolls freely under power. Nothing is seeded if that wheel is itself sliding.
+        private void SeedWheelRadius(byte[] packet, float[] rotation, float[] slipRatio)
+        {
+            if (data.Brake > 0 || packet.Handbrake() > 0 || data.Speed < 3)
+            {
+                return;
+            }
+
+            float measured = 0;
+            int slowest = -1;
+            for (int wheel = 0; wheel < 4; wheel++)
+            {
+                float turn = Math.Abs(rotation[wheel]);
+                if (!data.WheelInAir[wheel] && turn >= 1 && data.Speed / turn > measured)
+                {
+                    measured = data.Speed / turn;
+                    slowest = wheel;
+                }
+            }
+
+            if (slowest < 0 || measured < MinWheelRadius || measured > MaxWheelRadius)
+            {
+                return;
+            }
+
+            float[] slipAngle = { packet.TireSlipAngleFl(), packet.TireSlipAngleFr(), packet.TireSlipAngleRl(), packet.TireSlipAngleRr() };
+            // Written so that a NaN rejects the frame.
+            if (!(Math.Abs(slipRatio[slowest]) <= 0.03f && Math.Abs(slipAngle[slowest]) < 0.1f))
+            {
+                return;
+            }
+
+            for (int wheel = 0; wheel < 4; wheel++)
+            {
+                if (wheelSamples[wheel] < LearnedSamples)
+                {
+                    wheelRadius[wheel] = wheelRadius[wheel] * 0.95f + measured * 0.05f;
+                }
+            }
+        }
+
+        private void ForgetCar()
+        {
+            Array.Fill(wheelRadius, DefaultWheelRadius);
+            Array.Clear(wheelSamples);
+            bWheelsSpinning = false;
         }
     }
 }
