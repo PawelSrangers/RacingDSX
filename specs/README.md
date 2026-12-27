@@ -10,8 +10,8 @@
 
 | Feature ID | Спецификация | Что описывает | Требований | Статус |
 |---|---|---|---|---|
-| `TELEMETRY` | [telemetry-input.md](telemetry-input.md) | Приём телеметрии: порт, форматы пакетов, частота FH6, тишина потока, плохие данные | 7 | Draft |
-| `OUTPUT` | [dsx-output.md](dsx-output.md) | Отправка в DSX: формат, лимит частоты, один пакет, дедупликация, удержание вибрации, сброс триггеров | 9 | Draft |
+| `TELEMETRY` | [telemetry-input.md](telemetry-input.md) | Приём телеметрии: порт, форматы пакетов, частота FH6, тишина потока, плохие данные | 8 | Draft |
+| `OUTPUT` | [dsx-output.md](dsx-output.md) | Отправка в DSX: формат, лимит частоты, один пакет, дедупликация, удержание вибрации, сброс триггеров | 10 | Draft |
 | `BRAKE` | [brake-trigger.md](brake-trigger.md) | Левый триггер: сопротивление, блокировка колёс, вибрация | 12 | Draft |
 | `THROTTLE` | [throttle-trigger.md](throttle-trigger.md) | Правый триггер: сопротивление от ускорения, пробуксовка (старая логика по slip) | 6 | Draft |
 | `LIGHTBAR` | [light-bar.md](light-bar.md) | Цвет световой панели по оборотам и классу машины | 5 | Draft |
