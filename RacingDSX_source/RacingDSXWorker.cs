@@ -9,6 +9,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 
 namespace RacingDSX
 {
@@ -98,11 +99,20 @@ namespace RacingDSX
         internal const int TelemetryIdleTimeoutMs = 500;
         // Resend an unchanged payload at least this often so DSX can't drift out of sync.
         private const int KeepAliveMs = 1000;
+        // Pause between attempts to (re)open the telemetry port after it failed.
+        private const int RetryDelayMs = 2000;
 
         private readonly Stopwatch sendClock = Stopwatch.StartNew();
         private long nextSendDueMs = 0;
         private string lastSentJson = null;
         private long lastSentMs = long.MinValue;
+        // The last payload that actually left the socket; null until something did.
+        private string lastDeliveredJson = null;
+        // Problems already logged and not yet over, so a retry or a bad packet does not repeat them.
+        private readonly HashSet<string> reportedReceiveProblems = new HashSet<string>();
+        private readonly HashSet<string> reportedPacketProblems = new HashSet<string>();
+        private long lastBadPacketMs = 0;
+        private CancellationToken stopToken;
         private bool bTelemetryIdle = false;
         private bool bReceivedAnyPacket = false;
         private readonly HashSet<int> reportedUnknownBufferLengths = new HashSet<int>();
@@ -298,6 +308,12 @@ namespace RacingDSX
                 progressReporter.Report(new RacingDSXReportStruct("Telemetry stopped. Releasing triggers."));
             }
 
+            Send(ReleaseInstructions());
+        }
+
+        // Both triggers back to normal; the light bar is left alone.
+        private static Instruction[] ReleaseInstructions()
+        {
             Instruction rightTrigger = new Instruction(InstructionType.TriggerUpdate)
             {
                 Parameters = new object[] { 0, Trigger.Right, TriggerMode.Normal, 0, 0 }
@@ -307,7 +323,14 @@ namespace RacingDSX
                 Parameters = new object[] { 0, Trigger.Left, TriggerMode.Normal, 0, 0 }
             };
 
-            Send(new Instruction[] { leftTrigger, rightTrigger });
+            return new Instruction[] { leftTrigger, rightTrigger };
+        }
+
+        private static string Serialize(Instruction[] instructions)
+        {
+            Packet data = new Packet();
+            data.Instructions = instructions;
+            return JsonSerializer.Serialize(data, jsonOptions);
         }
 
         static UdpClient senderClient;
@@ -377,11 +400,8 @@ namespace RacingDSX
 
             lastSentJson = null;
 
-            // Don't resurrect the socket if we are on the way out.
-            if (bRunning)
-            {
-                Connect();
-            }
+            // Also while stopping: the release still has to go out, and Cleanup closes the socket.
+            Connect();
         }
 
         //Send Data to DSX
@@ -399,10 +419,7 @@ namespace RacingDSX
 
             try
             {
-                Packet data = new Packet();
-                data.Instructions = instructions;
-
-                string jsonString = JsonSerializer.Serialize(data, jsonOptions);
+                string jsonString = Serialize(instructions);
 
                 // Nothing changed since the last update, so there is no reason to make DSX
                 // write another HID report. The keep-alive covers the case where DSX was
@@ -429,6 +446,7 @@ namespace RacingDSX
                 }
 
                 senderClient.Send(RequestData, RequestData.Length);
+                lastDeliveredJson = jsonString;
 
                 if (settings.VerboseLevel > VerboseLevel.Limited && progressReporter != null)
                 {
@@ -495,20 +513,24 @@ namespace RacingDSX
             }
         }
 
-        protected bool bRunning = false;
-
-        public void Run()
+        // The sockets belong to the thread running this method; see Stop() for the one exception.
+        public void Run(CancellationToken token)
         {
-            bRunning = true;
+            // Per run, so a stop requested before the thread got going is not lost.
+            stopToken = token;
 
             // This worker instance is reused across restarts, so clear the per-run state.
             nextSendDueMs = 0;
             lastSentJson = null;
             lastSentMs = long.MinValue;
+            lastDeliveredJson = null;
+            reportedReceiveProblems.Clear();
+            reportedPacketProblems.Clear();
             bTelemetryIdle = false;
             bReceivedAnyPacket = false;
             heldRightVibration = null;
             heldLeftVibration = null;
+            client = null;
 
             try
             {
@@ -535,59 +557,72 @@ namespace RacingDSX
                         break;
                 }
 
-                ipEndPoint = new IPEndPoint(IPAddress.Loopback, settings.ActiveProfile.gameUDPPort);
-                client = new UdpClient(settings.ActiveProfile.gameUDPPort);
-                client.Client.ReceiveTimeout = TelemetryIdleTimeoutMs;
+                int gamePort = settings.ActiveProfile.gameUDPPort;
 
-                while (bRunning)
+                while (!stopToken.IsCancellationRequested)
                 {
                     byte[] resultBuffer = null;
 
                     try
                     {
+                        if (client == null)
+                        {
+                            OpenReceiver(gamePort);
+                        }
+
                         resultBuffer = client.Receive(ref ipEndPoint);
+                        bReceivedAnyPacket = true;
+                        bTelemetryIdle = false;
+
+                        // FH6 emits at the game's frame rate, so if anything briefly stalls this
+                        // loop the kernel buffer queues packets and we would spend the next
+                        // frames acting on stale telemetry. Keep only the newest one.
+                        while (client.Available > 0)
+                        {
+                            byte[] newerBuffer = client.Receive(ref ipEndPoint);
+                            if (newerBuffer != null && newerBuffer.Length > 0)
+                            {
+                                resultBuffer = newerBuffer;
+                            }
+                        }
                     }
                     catch (SocketException se) when (se.SocketErrorCode == SocketError.TimedOut)
                     {
+                        // Silence is not a failure: the port is listening.
+                        ReportRecovered(reportedReceiveProblems, gamePort);
                         OnTelemetryIdle();
                         continue;
                     }
-
-                    if (resultBuffer == null)
-                        continue;
-
-                    bReceivedAnyPacket = true;
-                    bTelemetryIdle = false;
-
-                    // FH6 emits at the game's frame rate, so if anything briefly stalls this
-                    // loop the kernel buffer queues packets and we would spend the next
-                    // frames acting on stale telemetry. Keep only the newest one.
-                    while (client.Available > 0)
+                    catch (Exception e)
                     {
-                        byte[] newerBuffer = client.Receive(ref ipEndPoint);
-                        if (newerBuffer != null && newerBuffer.Length > 0)
+                        // Stop() closes the socket to end a pending Receive.
+                        if (!stopToken.IsCancellationRequested)
                         {
-                            resultBuffer = newerBuffer;
+                            OnReceiveError(gamePort, e);
+                        }
+                        continue;
+                    }
+
+                    ReportRecovered(reportedReceiveProblems, gamePort);
+
+                    // A packet we cannot handle costs only that packet. The parser stays, and
+                    // with it the filter state.
+                    try
+                    {
+                        // Recovery needs a quiet spell, or a stream mixing good and bad packets
+                        // would log both messages over and over.
+                        if (ProcessPacket(resultBuffer)
+                            && sendClock.ElapsedMilliseconds - lastBadPacketMs >= RetryDelayMs)
+                        {
+                            ReportRecovered(reportedPacketProblems, gamePort);
                         }
                     }
-
-                    if (settings.VerboseLevel > VerboseLevel.Limited && progressReporter != null)
+                    catch (Exception e)
                     {
-                        progressReporter.Report(new RacingDSXReportStruct("received Message from Forza!"));
+                        lastBadPacketMs = sendClock.ElapsedMilliseconds;
+                        ReportProblem(reportedPacketProblems, e.GetType().FullName,
+                            $"Dropped a telemetry packet from port {gamePort} that could not be processed: {e.Message}");
                     }
-
-                    if (!AdjustToBufferType(resultBuffer.Length))
-                    {
-                        continue;
-                    }
-
-                    parser.ParsePacket(resultBuffer);
-                    if (settings.VerboseLevel > VerboseLevel.Limited && progressReporter != null)
-                    {
-                        progressReporter.Report(new RacingDSXReportStruct("Data Parsed"));
-                    }
-
-                    SendData();
                 }
             }
             catch (Exception e)
@@ -599,31 +634,105 @@ namespace RacingDSX
             }
             finally
             {
-                Stop();
+                Cleanup();
             }
         }
 
+        private void OpenReceiver(int port)
+        {
+            ipEndPoint = new IPEndPoint(IPAddress.Loopback, port);
+            client = new UdpClient(port);
+            client.Client.ReceiveTimeout = TelemetryIdleTimeoutMs;
+        }
+
+        private void CloseReceiver()
+        {
+            client?.Close();
+            client = null;
+        }
+
+        // The port is busy or receiving broke: drop the socket, let go of the triggers and wait
+        // before the loop opens a new one. A stop request ends the wait at once.
+        private void OnReceiveError(int port, Exception e)
+        {
+            string problem = client == null
+                ? $"Cannot open telemetry port {port}: {e.Message}"
+                : $"Receiving on telemetry port {port} failed: {e.Message}";
+
+            CloseReceiver();
+            ReportProblem(reportedReceiveProblems, problem, $"{problem} Retrying every {RetryDelayMs / 1000} s.");
+            OnTelemetryIdle();
+            stopToken.WaitHandle.WaitOne(RetryDelayMs);
+        }
+
+        // No verbosity level on purpose: these show up whatever the log is set to.
+        private void ReportProblem(HashSet<string> reported, string key, string message)
+        {
+            if (reported.Add(key))
+            {
+                progressReporter?.Report(new RacingDSXReportStruct(message));
+            }
+        }
+
+        private void ReportRecovered(HashSet<string> reported, int port)
+        {
+            if (reported.Count > 0)
+            {
+                reported.Clear();
+                progressReporter?.Report(new RacingDSXReportStruct($"Telemetry reception on port {port} works again."));
+            }
+        }
+
+        // False if the packet is of a size we do not handle.
+        private bool ProcessPacket(byte[] packet)
+        {
+            if (settings.VerboseLevel > VerboseLevel.Limited && progressReporter != null)
+            {
+                progressReporter.Report(new RacingDSXReportStruct("received Message from Forza!"));
+            }
+
+            if (!AdjustToBufferType(packet.Length))
+            {
+                return false;
+            }
+
+            parser.ParsePacket(packet);
+            if (settings.VerboseLevel > VerboseLevel.Limited && progressReporter != null)
+            {
+                progressReporter.Report(new RacingDSXReportStruct("Data Parsed"));
+            }
+
+            SendData();
+            return true;
+        }
+
+        // Called from the UI thread when the stop token is cancelled. It only unblocks Receive;
+        // the worker thread releases the triggers and closes its sockets itself, so nothing can
+        // go out after the release and the sender is never closed under its feet.
         public void Stop()
         {
-            bRunning = false;
+            client?.Close();
+        }
 
+        private void Cleanup()
+        {
             if (settings.VerboseLevel > VerboseLevel.Off && progressReporter != null)
             {
                 progressReporter.Report(new RacingDSXReportStruct($"Cleaning Up"));
             }
 
-            if (client != null)
+            CloseReceiver();
+
+            // Leave the triggers free, unless DSX never heard from us or was already told to.
+            Instruction[] release = ReleaseInstructions();
+            if (lastDeliveredJson != null && lastDeliveredJson != Serialize(release))
             {
-                client.Close();
-                client.Dispose();
-            }
-            if (senderClient != null)
-            {
-                senderClient.Close();
-                senderClient.Dispose();
+                Send(release);
             }
 
-            if (settings.VerboseLevel > VerboseLevel.Off)
+            senderClient?.Close();
+
+            if (settings.VerboseLevel > VerboseLevel.Off && progressReporter != null)
             {
                 progressReporter.Report(new RacingDSXReportStruct($"Cleanup Finished. Exiting..."));
             }
